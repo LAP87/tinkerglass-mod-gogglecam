@@ -1,0 +1,256 @@
+{
+  "$schema": "https://tinkerglass.org/contract/mod.schema.json",
+  "schema": 3,
+  "sdk": "^1.9.0",
+  "id": "gogglecam",
+  "name": "GoggleCam",
+  "version": "0.1.2",
+  "summary": "Logitech C920 webcam live view as a PiP overlay, with screenshot and recording controls.",
+  "description": "Brings GoggleCam to tinkerglass on the DJI Goggles N3: reads a USB webcam (Logitech C920 family, UVC MJPEG over usbfs), decodes it on the goggles and shows it as an always-on picture-in-picture card over the stock UI. The GoggleCam page and full-screen controls have Screenshot (JPEG) and Record/Stop (MJPEG AVI) buttons; files are saved in the mod's data folder. Screenshots and recordings come straight from the camera's MJPEG frames. Camera settings can be changed in the mod's settings: constant 30 fps / low-light fps drop, auto or manual exposure, gain and anti-flicker. Built from the GoggleCam capture daemon (MIT) and tinkerglass-specific glue (AGPL-3.0-or-later).",
+  "authors": [
+    {
+      "name": "LAP87",
+      "github": "https://github.com/LAP87"
+    }
+  ],
+  "license": "AGPL-3.0-or-later",
+  "links": {
+    "source": "https://github.com/LAP87/tinkerglass-mod-gogglecam",
+    "issues": "https://github.com/LAP87/tinkerglass-mod-gogglecam/issues"
+  },
+  "platforms": {
+    "zv300": ">=1.0.900 <2.0.0"
+  },
+  "requires": {
+    "core.display": "^1.2.0",
+    "core.menu": "^1.1.0"
+  },
+  "default": true,
+  "maturity": "beta",
+  "capabilities": [
+    "reads live MJPEG from a USB webcam through Linux usbfs",
+    "shows the camera as a picture-in-picture overlay card through core.display",
+    "saves JPEG screenshots and MJPEG AVI recordings to the mod's data folder",
+    "opens a full-screen live view with Screenshot and Record/Stop buttons"
+  ],
+  "build": {
+    "bins": {
+      "capture": {
+        "src": [
+          "gogglecam/device/gogglecam_capture.c",
+          "gogglecam/src/canvas/canvas_shm.c",
+          "gogglecam/src/capture/recorder.c",
+          "gogglecam/src/compositor/pip_compose.c",
+          "gogglecam/src/uvc/uvc_proto.c",
+          "gogglecam/src/decode/mjpeg_decode.c",
+          "gogglecam/src/uvc/uvc_capture.c",
+          "gogglecam/src/uvc/v4l2_capture.c",
+          "gogglecam/src/mod/mod_core.c"
+        ],
+        "include": [
+          "gogglecam/src",
+          "gogglecam/third_party/libjpeg6b"
+        ],
+        "cflags": [
+          "-DGC_JPEG_DLOPEN"
+        ],
+        "libs": [
+          "dl",
+          "m"
+        ]
+      },
+      "live": {
+        "src": [
+          "mod/live.c",
+          "mod/common.c",
+          "gogglecam/src/canvas/canvas_shm.c"
+        ],
+        "include": [
+          "gogglecam/src"
+        ]
+      },
+      "ui": {
+        "src": [
+          "mod/ui.c",
+          "mod/common.c",
+          "gogglecam/src/canvas/canvas_shm.c"
+        ],
+        "include": [
+          "gogglecam/src"
+        ],
+        "use": [
+          "ui"
+        ]
+      },
+      "ctl": {
+        "src": [
+          "mod/ctl.c",
+          "mod/common.c"
+        ]
+      }
+    }
+  },
+  "menu": [
+    {
+      "label": "Live preview (PiP)",
+      "subtitle": "C920 webcam overlay on the screen",
+      "run": "live",
+      "priority": 100,
+      "kind": "toggle",
+      "state": "gogglecam/status",
+      "page_label": "Live preview (PiP)"
+    },
+    {
+      "label": "GoggleCam controls",
+      "subtitle": "Live view with Screenshot and Record buttons",
+      "run": "ui",
+      "priority": 110,
+      "kind": "app",
+      "page_label": "Live view & buttons"
+    },
+    {
+      "label": "Screenshot",
+      "subtitle": "Save the current camera frame as JPEG",
+      "run": "ctl",
+      "args": [
+        "shot"
+      ],
+      "priority": 120,
+      "kind": "action",
+      "page_label": "Take screenshot"
+    },
+    {
+      "label": "Start recording",
+      "subtitle": "Record the camera feed to MJPEG AVI",
+      "run": "ctl",
+      "args": [
+        "record-start"
+      ],
+      "priority": 130,
+      "kind": "action",
+      "page_label": "Start recording"
+    },
+    {
+      "label": "Stop recording",
+      "subtitle": "Finish the MJPEG AVI file",
+      "run": "ctl",
+      "args": [
+        "record-stop"
+      ],
+      "priority": 140,
+      "kind": "action",
+      "page_label": "Stop recording"
+    }
+  ],
+  "config": {
+    "pip_width": {
+      "type": "int",
+      "label": "PiP width",
+      "default": 480,
+      "min": 240,
+      "max": 800,
+      "step": 40,
+      "unit": "px",
+      "live": true,
+      "help": "Width of the picture-in-picture camera card in screen pixels. Applies at once."
+    },
+    "pip_corner": {
+      "type": "enum",
+      "label": "PiP corner",
+      "default": "Top right",
+      "options": [
+        "Top right",
+        "Top left",
+        "Bottom right",
+        "Bottom left"
+      ],
+      "live": true,
+      "help": "Where the camera card sits. Applies at once."
+    },
+    "dynamic_fps": {
+      "type": "bool",
+      "label": "Allow low-light fps drop",
+      "default": false,
+      "live": true,
+      "help": "Off keeps the C920 at a constant 30 fps in low light (frame-rate priority). On lets auto exposure stretch exposure and drop to 15-20 fps."
+    },
+    "ae_mode": {
+      "type": "enum",
+      "label": "Exposure mode",
+      "default": "Aperture priority",
+      "options": [
+        "Aperture priority",
+        "Manual"
+      ],
+      "live": true,
+      "help": "Aperture priority is the C920's normal auto exposure with constant 30 fps. Manual uses the exposure time and gain below."
+    },
+    "exposure_ms": {
+      "type": "int",
+      "label": "Manual exposure",
+      "default": 33,
+      "min": 3,
+      "max": 200,
+      "step": 1,
+      "unit": "ms",
+      "live": true,
+      "when": {
+        "ae_mode": [
+          "Manual"
+        ]
+      },
+      "help": "Manual exposure time. 33 ms is 1/30 s; keep at or below 33 ms to hold 30 fps."
+    },
+    "gain": {
+      "type": "int",
+      "label": "Manual gain",
+      "default": 128,
+      "min": 0,
+      "max": 255,
+      "step": 1,
+      "live": true,
+      "when": {
+        "ae_mode": [
+          "Manual"
+        ]
+      },
+      "help": "Raw UVC gain in manual exposure mode; higher is brighter and noisier."
+    },
+    "powerline": {
+      "type": "enum",
+      "label": "Anti-flicker",
+      "default": "50 Hz",
+      "options": [
+        "50 Hz",
+        "60 Hz",
+        "Off"
+      ],
+      "live": true,
+      "help": "Mains frequency for exposure anti-flicker. 50 Hz suits Sweden/Europe; 60 Hz for US/Japan lighting."
+    }
+  },
+  "home": {
+    "order": 30,
+    "glyph": "picture",
+    "idle": "Off",
+    "hint": "Press OK to start the live C920 PiP",
+    "card": true,
+    "footer": "Cam",
+    "pills": [
+      "picture"
+    ],
+    "logs": [
+      {
+        "label": "GoggleCam",
+        "file": "live.log"
+      },
+      {
+        "label": "Capture",
+        "file": "capture.log"
+      }
+    ]
+  },
+  "page": {
+    "status": true
+  }
+}

@@ -1,0 +1,34 @@
+GoggleCam (tinkerglass mod) — third-party notices
+=================================================
+
+This mod contains code from GoggleCam (MIT License), vendored under
+`gogglecam/` in this repository:
+
+  GoggleCam — https://github.com/LAP87/GoggleCam
+  Copyright (c) 2026 LAP87 and GoggleCam contributors
+  License: MIT (full text: `gogglecam/LICENSE`)
+
+  Vendored source files:
+    gogglecam/device/gogglecam_capture.c
+    gogglecam/src/canvas/canvas_shm.{c,h}
+    gogglecam/src/capture/recorder.{c,h}
+    gogglecam/src/compositor/pip_compose.{c,h}
+    gogglecam/src/decode/mjpeg_decode.{c,h}
+    gogglecam/src/mod/mod_core.{c,h}
+    gogglecam/src/uvc/uvc_capture.{c,h}
+    gogglecam/src/uvc/uvc_proto.{c,h}
+    gogglecam/src/uvc/v4l2_capture.{c,h}
+
+The files under `gogglecam/third_party/libjpeg6b/` are the IJG libjpeg 6b
+public headers (jpeglib.h, jmorecfg.h, jconfig.h) as shipped by AOSP /
+libjpeg-turbo. Their license and copyright notices are in
+`gogglecam/third_party/libjpeg6b/README.ijg` (Independent JPEG Group
+software; see LEGAL ISSUES in that file).
+
+The tinkerglass SDK headers (`tg.h`, `tg_status.h`, `tg_popup.h`, `tg_ui.h`,
+`tg_contract.h`) used to build the tinkerglass glue are part of tinkerglass
+(AGPL-3.0-or-later); see NOTICE and LICENSE.
+
+The rest of this mod (`mod/common.c`, `mod/common.h`, `mod/live.c`,
+`mod/ui.c`, `mod/ctl.c`, `mod.json`, README and build glue) is
+AGPL-3.0-or-later; see LICENSE.
