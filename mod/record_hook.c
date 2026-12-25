@@ -10,9 +10,10 @@
  *
  * The N3 display refreshes at 59.94 Hz while DJI's recorder_cfg.json is set to
  * 50 fps, which makes a recording run ~20 % slow.  Before starting we set the
- * recorder's frame rate to 60000/1001 through the same media_recorder_param
- * call DJI's own RecordManager uses, and restore DJI's rate once it is idle
- * again (as mods/analog/record.c does on the Goggles 3).
+ * recorder's frame rate (config `record_fps`: 59.94 fps default, 60 fps, or
+ * DJI's own 50 fps) through the same media_recorder_param call DJI's own
+ * RecordManager uses, and restore DJI's rate once it is idle again (as
+ * mods/analog/record.c does on the Goggles 3).
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -49,8 +50,8 @@ typedef struct {
 #define REC_PARAM_FPS (1u << 6)
 enum { RM_HANDLE = 0x18, RM_ID = 0x2c }; /* RecordManager: media_recorder handle and record id */
 
-#define NTSC_NUM 60000u
-#define NTSC_DEN 1001u
+#define DEFAULT_NUM 60000u
+#define DEFAULT_DEN 1001u
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
@@ -58,7 +59,7 @@ static struct {
     int (*set)(void *, rec_param_t *);
     uint32_t def_num, def_den;          /* DJI's own rate, read before we change it */
     int have_def;
-    int ntsc;                           /* we set 59.94 and must restore it when idle */
+    int changed;                        /* we changed it and must restore it when idle */
     int64_t set_ms;
 } P;
 
@@ -100,8 +101,40 @@ static int rate_call(void *rm, int set, uint32_t *num, uint32_t *den)
     return r;
 }
 
+/* Under g_lock: choose the frame rate from config (default 59.94 fps). 0/0 means leave DJI's own. */
+static void configured_rate(uint32_t *num, uint32_t *den, const char **label, int *use_dji)
+{
+    char v[64] = "";
+    *use_dji = 0;
+    if (H)
+        H->cfg_get(NULL, "record_fps", v, sizeof v);
+    if (!strcmp(v, "60 fps")) {
+        *num = 60000; *den = 1000; *label = "60 fps";
+    } else if (!strcmp(v, "50 fps (DJI)")) {
+        *num = 0; *den = 0; *label = "50 fps (DJI)";
+        *use_dji = 1;
+    } else {
+        *num = DEFAULT_NUM; *den = DEFAULT_DEN; *label = "59.94 fps";
+    }
+}
+
+/* Under g_lock: give DJI's own frame rate back. */
+static void rate_restore(void *rm)
+{
+    if (!P.changed) return;
+    if (!P.have_def) { P.changed = 0; return; }
+    uint32_t n = P.def_num, d = P.def_den;
+    const int r = rate_call(rm, 1, &n, &d);
+    if (r == 0) {
+        P.changed = 0;
+        if (H) TG_LOG(H, TG_INFO, "record: frame rate restored to %u/%u", P.def_num, P.def_den);
+    } else if (H) {
+        TG_LOG(H, TG_WARN, "record: restoring frame rate %u/%u failed: %d", P.def_num, P.def_den, r);
+    }
+}
+
 /* Under g_lock: set the frame rate for the next recording. */
-static void rate_set_ntsc(void *rm)
+static void rate_prepare(void *rm)
 {
     if (!P.have_def) {
         uint32_t n = 0, d = 0;
@@ -113,32 +146,39 @@ static void rate_set_ntsc(void *rm)
             TG_LOG(H, TG_WARN, "record: cannot read recorder frame rate: %d", r);
         }
     }
-    if (P.have_def && P.def_num == NTSC_NUM && P.def_den == NTSC_DEN) {
-        P.ntsc = 1; P.set_ms = mono_ms();
+    uint32_t want_num = 0, want_den = 0;
+    const char *label = "";
+    int use_dji = 0;
+    configured_rate(&want_num, &want_den, &label, &use_dji);
+    if (use_dji) {
+        if (!P.have_def) {
+            if (H) TG_LOG(H, TG_WARN, "record: DJI frame rate unknown; leaving recorder as is");
+            return;
+        }
+        want_num = P.def_num;
+        want_den = P.def_den;
+    }
+    if (!want_num || !want_den) {
+        if (P.changed) rate_restore(rm);
         return;
     }
-    uint32_t n = NTSC_NUM, d = NTSC_DEN;
+    if (!use_dji && P.have_def && P.def_num == want_num && P.def_den == want_den) {
+        if (P.changed) rate_restore(rm);
+        if (H) TG_LOG(H, TG_INFO, "record: frame rate %u/%u (%s, DJI default)", want_num, want_den, label);
+        return;
+    }
+    uint32_t n = want_num, d = want_den;
     const int r = rate_call(rm, 1, &n, &d);
     if (H)
-        TG_LOG(H, r ? TG_WARN : TG_INFO, "record: frame rate %u/%u -> %u/%u: %d",
-               P.def_num, P.def_den, n, d, r);
+        TG_LOG(H, r ? TG_WARN : TG_INFO, "record: frame rate %u/%u -> %u/%u (%s): %d",
+               P.def_num, P.def_den, n, d, label, r);
     if (r == 0) {
-        P.ntsc = 1;
-        P.set_ms = mono_ms();
-    }
-}
-
-/* Under g_lock: give DJI's own frame rate back. */
-static void rate_restore(void *rm)
-{
-    if (!P.have_def) { P.ntsc = 0; return; }
-    uint32_t n = P.def_num, d = P.def_den;
-    const int r = rate_call(rm, 1, &n, &d);
-    if (r == 0) {
-        P.ntsc = 0;
-        if (H) TG_LOG(H, TG_INFO, "record: frame rate restored to %u/%u", P.def_num, P.def_den);
-    } else if (H) {
-        TG_LOG(H, TG_WARN, "record: restoring frame rate %u/%u failed: %d", P.def_num, P.def_den, r);
+        if (use_dji) {
+            P.changed = 0;
+        } else {
+            P.changed = 1;
+            P.set_ms = mono_ms();
+        }
     }
 }
 
@@ -161,9 +201,9 @@ static int record_press(int trigger, int long_press)
     void *rm = R.get ? R.get() : NULL;
     int r = -1;
     if (rm && want) {
-        rate_set_ntsc(rm);
+        rate_prepare(rm);
         r = R.start(rm);
-        if (r != 0 && P.ntsc) rate_restore(rm);
+        if (r != 0 && P.changed) rate_restore(rm);
     } else if (rm) {
         r = R.stop(rm);
     }
@@ -287,7 +327,7 @@ static void *worker(void *arg)
         if (!P.get || !P.set)
             continue;
         pthread_mutex_lock(&g_lock);
-        if (P.ntsc && mono_ms() - P.set_ms > 1000 && record_state() == IDLE)
+        if (P.changed && mono_ms() - P.set_ms > 1000 && record_state() == IDLE)
             rate_restore(R.get ? R.get() : NULL);
         pthread_mutex_unlock(&g_lock);
     }

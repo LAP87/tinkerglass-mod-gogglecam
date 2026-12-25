@@ -4,9 +4,9 @@
   "sdk": "^1.9.0",
   "id": "gogglecam",
   "name": "GoggleCam",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "summary": "Logitech C920 webcam live view as a PiP overlay, with screenshot and recording controls.",
-  "description": "Brings GoggleCam to tinkerglass on the DJI Goggles N3: reads a USB webcam (Logitech C920 family, UVC MJPEG over Linux uvcvideo/V4L2), decodes it on the goggles and shows it as an always-on picture-in-picture card over the stock UI. The GoggleCam page and full-screen controls have Screenshot (JPEG) and Record/Stop (MJPEG AVI) buttons; files are saved in the mod's data folder. Screenshots and recordings come straight from the camera's MJPEG frames. The preload also enables the stock quick-bar Record button and hardware record key, so DJI's screen recorder writes real-time 1080p H.264 MOV files to the SD card without an aircraft. Camera settings can be changed in the mod's settings: constant 30 fps / low-light fps drop, auto or manual exposure, gain and anti-flicker. Built from the GoggleCam capture daemon (MIT) and tinkerglass-specific glue (AGPL-3.0-or-later).",
+  "description": "Brings GoggleCam to tinkerglass on the DJI Goggles N3: reads a USB webcam (Logitech C920 family, UVC MJPEG over Linux uvcvideo/V4L2), decodes it on the goggles and shows it as an always-on picture-in-picture card over the stock UI. The GoggleCam page and full-screen controls have Screenshot (JPEG) and Record/Stop (MJPEG AVI) buttons; files are saved in the mod's data folder. Screenshots and recordings come straight from the camera's MJPEG frames. The preload also enables the stock quick-bar Record button and hardware record key, so DJI's screen recorder writes real-time 1080p H.264 MOV files to the SD card without an aircraft. Camera and screen-recorder settings are in the mod's compact settings page: PiP size/corner, exposure mode/gain, screen recorder frame rate (59.94/60/50 fps), and advanced low-light fps / anti-flicker. Built from the GoggleCam capture daemon (MIT) and tinkerglass-specific glue (AGPL-3.0-or-later).",
   "authors": [
     {
       "name": "LAP87",
@@ -122,8 +122,7 @@
         "shot"
       ],
       "priority": 120,
-      "kind": "action",
-      "page_label": "Take screenshot"
+      "kind": "hidden"
     },
     {
       "label": "Start recording",
@@ -133,8 +132,7 @@
         "record-start"
       ],
       "priority": 130,
-      "kind": "action",
-      "page_label": "Start recording"
+      "kind": "hidden"
     },
     {
       "label": "Stop recording",
@@ -144,22 +142,10 @@
         "record-stop"
       ],
       "priority": 140,
-      "kind": "action",
-      "page_label": "Stop recording"
+      "kind": "hidden"
     }
   ],
   "config": {
-    "pip_width": {
-      "type": "int",
-      "label": "PiP width",
-      "default": 480,
-      "min": 240,
-      "max": 800,
-      "step": 40,
-      "unit": "px",
-      "live": true,
-      "help": "Width of the picture-in-picture camera card in screen pixels. Applies at once."
-    },
     "pip_corner": {
       "type": "enum",
       "label": "PiP corner",
@@ -173,12 +159,16 @@
       "live": true,
       "help": "Where the camera card sits. Applies at once."
     },
-    "dynamic_fps": {
-      "type": "bool",
-      "label": "Allow low-light fps drop",
-      "default": false,
+    "pip_width": {
+      "type": "int",
+      "label": "PiP width",
+      "default": 480,
+      "min": 240,
+      "max": 800,
+      "step": 40,
+      "unit": "px",
       "live": true,
-      "help": "Off keeps the C920 at a constant 30 fps in low light (frame-rate priority). On lets auto exposure stretch exposure and drop to 15-20 fps."
+      "help": "Width of the picture-in-picture camera card in screen pixels. Applies at once."
     },
     "ae_mode": {
       "type": "enum",
@@ -222,6 +212,37 @@
       },
       "help": "Raw UVC gain in manual exposure mode; higher is brighter and noisier."
     },
+    "record_fps": {
+      "type": "enum",
+      "label": "Screen recorder frame rate",
+      "default": "59.94 fps",
+      "options": [
+        "59.94 fps",
+        "60 fps",
+        "50 fps (DJI)"
+      ],
+      "live": true,
+      "help": "Frame rate of the stock quick-bar screen recorder (DJI MOV on the SD card). 59.94 fps matches the N3 display so the file runs in real time; 60 fps is close; 50 fps (DJI) uses DJI's default 50 fps rate (smaller files, choppier). Applies to the next recording; DJI's rate is restored afterwards."
+    },
+    "advanced": {
+      "type": "bool",
+      "label": "Advanced settings",
+      "default": false,
+      "live": true,
+      "help": "Show low-light fps drop and anti-flicker controls below."
+    },
+    "dynamic_fps": {
+      "type": "bool",
+      "label": "Allow low-light fps drop",
+      "default": false,
+      "live": true,
+      "help": "Off keeps the C920 at a constant 30 fps in low light (frame-rate priority). On lets auto exposure stretch exposure and drop to 15-20 fps.",
+      "when": {
+        "advanced": [
+          true
+        ]
+      }
+    },
     "powerline": {
       "type": "enum",
       "label": "Anti-flicker",
@@ -232,7 +253,12 @@
         "Off"
       ],
       "live": true,
-      "help": "Mains frequency for exposure anti-flicker. 50 Hz suits Sweden/Europe; 60 Hz for US/Japan lighting."
+      "help": "Mains frequency for exposure anti-flicker. 50 Hz suits Sweden/Europe; 60 Hz for US/Japan lighting.",
+      "when": {
+        "advanced": [
+          true
+        ]
+      }
     }
   },
   "home": {
