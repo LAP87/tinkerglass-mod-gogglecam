@@ -4,9 +4,9 @@
   "sdk": "^1.9.0",
   "id": "gogglecam",
   "name": "GoggleCam",
-  "version": "0.1.2",
+  "version": "0.1.8",
   "summary": "Logitech C920 webcam live view as a PiP overlay, with screenshot and recording controls.",
-  "description": "Brings GoggleCam to tinkerglass on the DJI Goggles N3: reads a USB webcam (Logitech C920 family, UVC MJPEG over usbfs), decodes it on the goggles and shows it as an always-on picture-in-picture card over the stock UI. The GoggleCam page and full-screen controls have Screenshot (JPEG) and Record/Stop (MJPEG AVI) buttons; files are saved in the mod's data folder. Screenshots and recordings come straight from the camera's MJPEG frames. Camera settings can be changed in the mod's settings: constant 30 fps / low-light fps drop, auto or manual exposure, gain and anti-flicker. Built from the GoggleCam capture daemon (MIT) and tinkerglass-specific glue (AGPL-3.0-or-later).",
+  "description": "Brings GoggleCam to tinkerglass on the DJI Goggles N3: reads a USB webcam (Logitech C920 family, UVC MJPEG over Linux uvcvideo/V4L2), decodes it on the goggles and shows it as an always-on picture-in-picture card over the stock UI. The GoggleCam page and full-screen controls have Screenshot (JPEG) and Record/Stop (MJPEG AVI) buttons; files are saved in the mod's data folder. Screenshots and recordings come straight from the camera's MJPEG frames. The preload also enables the stock quick-bar Record button and hardware record key, so DJI's screen recorder writes real-time 1080p H.264 MOV files to the SD card without an aircraft. Camera settings can be changed in the mod's settings: constant 30 fps / low-light fps drop, auto or manual exposure, gain and anti-flicker. Built from the GoggleCam capture daemon (MIT) and tinkerglass-specific glue (AGPL-3.0-or-later).",
   "authors": [
     {
       "name": "LAP87",
@@ -28,10 +28,11 @@
   "default": true,
   "maturity": "beta",
   "capabilities": [
-    "reads live MJPEG from a USB webcam through Linux usbfs",
+    "reads live MJPEG from a USB webcam through Linux UVC (kernel uvcvideo/V4L2 on N3)",
     "shows the camera as a picture-in-picture overlay card through core.display",
     "saves JPEG screenshots and MJPEG AVI recordings to the mod's data folder",
-    "opens a full-screen live view with Screenshot and Record/Stop buttons"
+    "opens a full-screen live view with Screenshot and Record/Stop buttons",
+    "enables the stock quick-bar Record button and hardware record key (DJI screen recorder to the SD card, 59.94 fps real-time) in the GoggleCam session without an aircraft"
   ],
   "build": {
     "bins": {
@@ -88,6 +89,11 @@
           "mod/common.c"
         ]
       }
+    },
+    "preload": {
+      "src": [
+        "mod/record_hook.c"
+      ]
     }
   },
   "menu": [

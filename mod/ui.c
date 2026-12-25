@@ -98,7 +98,8 @@ static void draw_screen(tg_ui *ui, const gc_canvas_snapshot_t *snap, int have_fr
     char status[256];
     if (have_frame) {
         snprintf(status, sizeof status, "%s  %dx%d  %.1f fps  ·  %s",
-                 cs->source[0] && strcmp(cs->source, "usbfs") ? cs->source : "C920",
+                 cs->source[0] && strcmp(cs->source, "usbfs") &&
+                 strcmp(cs->source, "v4l2") ? cs->source : "C920",
                  cs->width > 0 ? cs->width : (int)snap->hdr.width,
                  cs->height > 0 ? cs->height : (int)snap->hdr.height,
                  cs->fps,
@@ -224,6 +225,7 @@ int main(int argc, char **argv)
     }
     int have_frame = 0;
     uint32_t seen_frame = 0;
+    long long last_frame_ms = 0;
     uistat_t cs, prev_cs;
     memset(&cs, 0, sizeof cs);
     memset(&prev_cs, 0, sizeof prev_cs);
@@ -309,12 +311,19 @@ int main(int argc, char **argv)
                 have_frame = 1;
                 if (snap->hdr.frame_id != seen_frame) {
                     seen_frame = snap->hdr.frame_id;
+                    last_frame_ms = now;
                     dirty = 1;
                 }
             } else if (rr < 0) {
                 gc_canvas_reader_close(&reader);
                 reader_open = 0;
             }
+        }
+        if (have_frame && last_frame_ms && now - last_frame_ms > 1500) {
+            have_frame = 0;
+            seen_frame = 0;
+            last_frame_ms = 0;
+            dirty = 1;
         }
         if (dirty && now >= next_present) {
             int live_pid = gcmod_status_pid(status);

@@ -192,6 +192,18 @@ int gc_canvas_read(gc_canvas_reader_t *r, gc_canvas_snapshot_t *out,
         if (!(h.flags & GC_CANVAS_FLAG_VALID)) {
             return 1; /* mapped, but no frame yet */
         }
+        if (r->last_frame_id == h.frame_id && r->last_timestamp_us == h.timestamp_us &&
+            out->hdr.width == h.width && out->hdr.height == h.height &&
+            out->hdr.stride == h.stride && out->hdr.format == h.format &&
+            (out->hdr.flags & GC_CANVAS_FLAG_VALID)) {
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            uint32_t s2 = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
+            if (s1 == s2 && !(s2 & 1u)) {
+                out->hdr = h;
+                return 0;
+            }
+            continue;
+        }
         const uint32_t *src = s->pixels[idx];
         for (uint32_t y = 0; y < h.height; y++) {
             memcpy(out->pixels + (size_t)y * h.width,
@@ -201,8 +213,11 @@ int gc_canvas_read(gc_canvas_reader_t *r, gc_canvas_snapshot_t *out,
         out->hdr = h;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         uint32_t s2 = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
-        if (s1 == s2 && !(s2 & 1u))
+        if (s1 == s2 && !(s2 & 1u)) {
+            r->last_frame_id = h.frame_id;
+            r->last_timestamp_us = h.timestamp_us;
             return 0;
+        }
     }
     return -1;
 }

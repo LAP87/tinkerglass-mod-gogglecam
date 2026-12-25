@@ -71,6 +71,8 @@ typedef struct {
 typedef struct {
     int fd;
     const gc_canvas_shm_t *shm;
+    uint32_t last_frame_id;
+    uint64_t last_timestamp_us;
 } gc_canvas_reader_t;
 
 /* Writer side (capture daemon).  Creates/truncates path and maps it. */

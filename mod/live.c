@@ -152,8 +152,11 @@ typedef struct {
 
 static int overlay_lock_acquire(overlay_t *o)
 {
-    if (o->lock_fd < 0)
-        return -1;
+    if (o->lock_fd < 0) {
+        o->lock_fd = open(o->lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (o->lock_fd < 0)
+            return -1;
+    }
     if (flock(o->lock_fd, LOCK_EX | LOCK_NB) == 0) {
         o->held = 1;
         unlink(o->path); /* a previous writer's, e.g. after a crash */
@@ -169,6 +172,25 @@ static void overlay_unmap(overlay_t *o)
         o->map = NULL;
         o->len = 0;
     }
+}
+
+/* Hide the card and give core.display's overlay lock back. Used when the
+ * camera goes away or stops delivering frames, so a stale last frame does
+ * not stay on screen. */
+static void overlay_release(overlay_t *o)
+{
+    overlay_unmap(o);
+    if (o->held) {
+        gcmod_unlink(o->path);
+        if (o->lock_fd >= 0)
+            flock(o->lock_fd, LOCK_UN);
+    }
+    if (o->lock_fd >= 0) {
+        close(o->lock_fd);
+        o->lock_fd = -1;
+    }
+    o->held = 0;
+    o->x = o->y = o->w = o->h = 0;
 }
 
 static int overlay_publish(overlay_t *o, const gc_canvas_snapshot_t *snap,
@@ -274,7 +296,7 @@ static pid_t spawn_capture(const gcmod_paths_t *p, const live_cfg_t *cfg)
     char *argv[48];
     int n = 0;
     argv[n++] = bin;
-    argv[n++] = (char *)"--source"; argv[n++] = (char *)"usbfs";
+    argv[n++] = (char *)"--source"; argv[n++] = (char *)"v4l2";
     argv[n++] = (char *)"--width"; argv[n++] = (char *)"640";
     argv[n++] = (char *)"--height"; argv[n++] = (char *)"480";
     argv[n++] = (char *)"--fps"; argv[n++] = (char *)"30";
@@ -473,7 +495,7 @@ int main(int argc, char **argv)
     memset(&ovl, 0, sizeof ovl);
     snprintf(ovl.path, sizeof ovl.path, "%s", ovl_path);
     snprintf(ovl.lock_path, sizeof ovl.lock_path, "%s", ovl_lock);
-    ovl.lock_fd = open(ovl.lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    ovl.lock_fd = -1;
 
     live_cfg_t cfg;
     config_load(p.config, &cfg);
@@ -502,14 +524,10 @@ int main(int argc, char **argv)
     int have_frame = 0;
     int last_rec = 0;
     long long next_cfg = 0, next_capstat = 0, next_child = 0, next_status = 0;
+    long long last_frame_ms = 0;
 
     while (!g_stop) {
         long long now = mono_ms();
-        /* keep the overlay lock once core.display lets it go */
-        if (!ovl.held && ovl.lock_fd >= 0) {
-            if (overlay_lock_acquire(&ovl) == 0)
-                gcmod_log(&p, "live", "overlay lock acquired");
-        }
         if (now >= next_cfg) {
             next_cfg = now + 500;
             live_cfg_t nc = cfg;
@@ -532,13 +550,16 @@ int main(int argc, char **argv)
                     child = 0;
                     capture_pid_write(&p, 0);
                 }
+                overlay_release(&ovl);
                 if (reader_open) {
                     gc_canvas_reader_close(&reader);
                     reader_open = 0;
                 }
                 memset(&cs, 0, sizeof cs);
+                memset(snap, 0, sizeof *snap);
                 have_frame = 0;
                 seen_frame = 0;
+                last_frame_ms = 0;
                 next_child = now + 1000;
                 if (access(off, F_OK) != 0) {
                     child = spawn_capture(&p, &cfg);
@@ -559,14 +580,17 @@ int main(int argc, char **argv)
                 gcmod_log(&p, "live", "capture exited (status %d)", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
                 child = 0;
                 capture_pid_write(&p, 0);
+                overlay_release(&ovl);
                 next_child = now + 1000;
                 memset(&cs, 0, sizeof cs);
+                memset(snap, 0, sizeof *snap);
                 if (reader_open) {
                     gc_canvas_reader_close(&reader);
                     reader_open = 0;
                 }
                 have_frame = 0;
                 seen_frame = 0;
+                last_frame_ms = 0;
             }
         } else if (now >= next_child && !g_stop) {
             char off[PATH_MAX];
@@ -609,13 +633,28 @@ int main(int argc, char **argv)
                 if (snap->hdr.frame_id != seen_frame) {
                     seen_frame = snap->hdr.frame_id;
                     got_new = 1;
+                    last_frame_ms = now;
                 }
             } else if (rr < 0) {
                 gc_canvas_reader_close(&reader);
                 reader_open = 0;
             }
         }
-        if (ovl.held && have_frame && (got_new || rec_changed)) {
+        if (have_frame && last_frame_ms && now - last_frame_ms > 1500) {
+            gcmod_log(&p, "live", "camera frames stale (%lld ms); hiding overlay",
+                      now - last_frame_ms);
+            overlay_release(&ovl);
+            have_frame = 0;
+            seen_frame = 0;
+            last_frame_ms = 0;
+        }
+        if (!ovl.held && have_frame) {
+            if (overlay_lock_acquire(&ovl) == 0) {
+                gcmod_log(&p, "live", "overlay lock acquired");
+                if (overlay_publish(&ovl, snap, &cfg, recording) < 0)
+                    ; /* transient, e.g. run dir full; retry next frame */
+            }
+        } else if (ovl.held && have_frame && (got_new || rec_changed)) {
             if (overlay_publish(&ovl, snap, &cfg, recording) < 0)
                 ; /* transient, e.g. run dir full; retry next frame */
         }
@@ -623,18 +662,13 @@ int main(int argc, char **argv)
             next_status = now + 200;
             status_write(&p, &cs, have_frame, recording, last_status, sizeof last_status);
         }
-        sleep_ms(20);
+        sleep_ms(have_frame ? 20 : 50);
     }
 
     gcmod_log(&p, "live", "stopping");
     child_stop(child);
     capture_pid_write(&p, 0);
-    overlay_unmap(&ovl);
-    gcmod_unlink(ovl.path);
-    if (ovl.lock_fd >= 0) {
-        close(ovl.lock_fd);
-        ovl.lock_fd = -1;
-    }
+    overlay_release(&ovl);
     gcmod_unlink(recflag);
     gcmod_unlink(req);
     gcmod_unlink(status_path);

@@ -30,6 +30,7 @@
 #include "uvc/uvc_capture.h"
 #include "uvc/uvc_proto.h"
 #include "uvc/v4l2_capture.h"
+#include "uvc/yuyv.h"
 
 typedef struct {
     gc_mjpeg_decoder_t *dec;
@@ -57,6 +58,7 @@ typedef struct {
     long last_log_ms;
     uint32_t fps_x100;
     double last_fps;
+    gc_v4l2_capture_t *v4l2;
 } gc_app_t;
 
 static volatile sig_atomic_t g_stop;
@@ -319,6 +321,57 @@ static void gc_on_jpeg(const uint8_t *jpg, size_t len, void *user)
     }
 }
 
+static void gc_on_v4l2_frame(const uint8_t *data, size_t len, void *user)
+{
+    gc_app_t *a = (gc_app_t *)user;
+    if (!a || !data || !len)
+        return;
+    int w = 0, h = 0;
+    size_t pitch = a->v4l2 ? gc_v4l2_layout(a->v4l2, &w, &h) : 0;
+    if (!pitch) {
+        gc_on_jpeg(data, len, user);
+        return;
+    }
+    a->bytes += len;
+    if (!a->argb) {
+        a->drops++;
+        return;
+    }
+    if (gc_yuyv(data, len, pitch, w, h, a->argb,
+                a->configured_width, a->configured_height,
+                a->configured_width) != 0) {
+        a->drops++;
+        return;
+    }
+    a->width = a->configured_width;
+    a->height = a->configured_height;
+    uint64_t now = gc_now_us();
+    if (!a->t_start_us)
+        a->t_start_us = now;
+    uint64_t elapsed = now - a->t_start_us;
+    if (elapsed >= 1000000ull) {
+        double fps = (double)a->frames * 1000000.0 / (double)elapsed;
+        a->last_fps = fps;
+        a->fps_x100 = (uint32_t)(fps * 100.0 + 0.5);
+    }
+    if (gc_canvas_publish(&a->writer, a->argb, (uint32_t)a->width,
+                          (uint32_t)a->height, (uint32_t)a->configured_width,
+                          a->fps_x100, now) == 0) {
+        a->frames++;
+    } else {
+        a->drops++;
+    }
+    long now_ms = gc_now_ms();
+    if (now_ms - a->last_log_ms >= 2000) {
+        a->last_log_ms = now_ms;
+        gc_log(a->log_path,
+               "frames=%llu drops=%llu bytes=%llu fps=%.2f %dx%d YUYV",
+               (unsigned long long)a->frames, (unsigned long long)a->drops,
+               (unsigned long long)a->bytes, a->last_fps, a->width, a->height);
+        gc_write_status(a);
+    }
+}
+
 static int gc_open_output(gc_app_t *a, const char *shm_path)
 {
     char err[256];
@@ -472,6 +525,7 @@ static int gc_run_usbfs(gc_app_t *a, const char *device, int want_vid,
     long wait_until = gc_now_ms() + (long)wait_device_s * 1000L;
     long last_wait_log_ms = 0;
     char err[256];
+    char last_err[256] = "";
     gc_uvc_capture_t *cap = NULL;
     for (;;) {
         if (g_stop)
@@ -484,6 +538,7 @@ static int gc_run_usbfs(gc_app_t *a, const char *device, int want_vid,
                 path = found;
             }
         }
+        last_err[0] = 0;
         if (path && *path) {
             cap = gc_uvc_capture_open(path, a->configured_width,
                                       a->configured_height, fps, err, sizeof err);
@@ -492,24 +547,34 @@ static int gc_run_usbfs(gc_app_t *a, const char *device, int want_vid,
                     gc_uvc_capture_set_controls(cap, controls);
                 if (gc_uvc_capture_start(cap, gc_on_jpeg, a, err, sizeof err) == 0)
                     break;
+                snprintf(last_err, sizeof last_err, "start failed: %s", err);
                 fprintf(stderr, "gogglecam_capture: UVC start failed: %s\n", err);
                 gc_uvc_capture_close(cap);
                 cap = NULL;
             } else {
+                snprintf(last_err, sizeof last_err, "open failed: %s", err);
                 fprintf(stderr, "gogglecam_capture: UVC open failed: %s\n", err);
             }
         } else {
             fprintf(stderr, "gogglecam_capture: no UVC/C920 device found "
                             "(check USB host mode, powered hub, lsusb)\n");
         }
-        if (wait_device_s <= 0 || gc_now_ms() >= wait_until)
+        if (wait_device_s <= 0 || gc_now_ms() >= wait_until) {
+            if (last_err[0])
+                gc_log(a->log_path, "giving up on UVC device (%s): %s",
+                       path ? path : "auto", last_err);
             return -1;
+        }
         if (gc_state_file_exists("capture-off"))
             return -1;
         long now_ms = gc_now_ms();
         if (now_ms - last_wait_log_ms >= 5000) {
             last_wait_log_ms = now_ms;
-            gc_log(a->log_path, "waiting for UVC device (%s)", path ? path : "auto");
+            if (last_err[0])
+                gc_log(a->log_path, "waiting for UVC device (%s): %s",
+                       path ? path : "auto", last_err);
+            else
+                gc_log(a->log_path, "waiting for UVC device (%s)", path ? path : "auto");
             gc_write_status(a);
         }
         usleep(500000);
@@ -555,24 +620,65 @@ static int gc_run_usbfs(gc_app_t *a, const char *device, int want_vid,
 
 static int gc_run_v4l2(gc_app_t *a, const char *device, int fps,
                        const gc_uvc_controls_t *controls,
-                       uint64_t max_frames, int duration_s)
+                       uint64_t max_frames, int duration_s, int wait_device_s)
 {
-    if (!device || !*device)
-        device = "/dev/video0";
+    long wait_until = gc_now_ms() + (long)wait_device_s * 1000L;
+    long last_wait_log_ms = 0;
     char err[256];
-    gc_v4l2_capture_t *cap = gc_v4l2_capture_open(device, a->configured_width,
-                                                  a->configured_height, fps,
-                                                  err, sizeof err);
-    if (!cap) {
-        fprintf(stderr, "gogglecam_capture: V4L2 open failed: %s\n", err);
-        return -1;
-    }
-    if (controls)
-        gc_v4l2_capture_set_controls(cap, controls);
-    if (gc_v4l2_capture_start(cap, gc_on_jpeg, a, err, sizeof err) != 0) {
-        fprintf(stderr, "gogglecam_capture: V4L2 start failed: %s\n", err);
-        gc_v4l2_capture_close(cap);
-        return -1;
+    char last_err[256] = "";
+    char path[64] = "";
+    gc_v4l2_capture_t *cap = NULL;
+    for (;;) {
+        if (g_stop)
+            return -1;
+        path[0] = 0;
+        if (device && *device) {
+            snprintf(path, sizeof path, "%s", device);
+        } else {
+            int nodes[32];
+            int n = gc_v4l2_nodes("/sys/class/video4linux", nodes, 32);
+            if (n > 0)
+                snprintf(path, sizeof path, "/dev/video%d", nodes[0]);
+        }
+        last_err[0] = 0;
+        if (path[0]) {
+            cap = gc_v4l2_webcam(path, a->configured_width,
+                                  a->configured_height, fps,
+                                  err, sizeof err);
+            if (cap) {
+                a->v4l2 = cap;
+                if (controls)
+                    gc_v4l2_capture_set_controls(cap, controls);
+                if (gc_v4l2_capture_start(cap, gc_on_v4l2_frame, a, err, sizeof err) == 0)
+                    break;
+                a->v4l2 = NULL;
+                snprintf(last_err, sizeof last_err, "start failed: %s", err);
+                fprintf(stderr, "gogglecam_capture: V4L2 start failed: %s\n", err);
+                gc_v4l2_capture_close(cap);
+                cap = NULL;
+            } else {
+                snprintf(last_err, sizeof last_err, "open failed: %s", err);
+                fprintf(stderr, "gogglecam_capture: V4L2 open failed: %s\n", err);
+            }
+        } else {
+            snprintf(last_err, sizeof last_err, "no uvcvideo node");
+        }
+        if (wait_device_s <= 0 || gc_now_ms() >= wait_until) {
+            if (last_err[0])
+                gc_log(a->log_path, "giving up on V4L2 UVC device (%s): %s",
+                       path[0] ? path : "auto", last_err);
+            return -1;
+        }
+        if (gc_state_file_exists("capture-off"))
+            return -1;
+        long now_ms = gc_now_ms();
+        if (now_ms - last_wait_log_ms >= 5000) {
+            last_wait_log_ms = now_ms;
+            gc_log(a->log_path, "waiting for V4L2 UVC device (%s): %s",
+                   path[0] ? path : "auto", last_err);
+            gc_write_status(a);
+        }
+        usleep(500000);
     }
     printf("gogglecam_capture: %s\n", gc_v4l2_capture_description(cap));
     if (controls && gc_v4l2_capture_controls_result(cap)[0]) {
@@ -595,6 +701,7 @@ static int gc_run_v4l2(gc_app_t *a, const char *device, int fps,
             break;
         }
     }
+    a->v4l2 = NULL;
     gc_v4l2_capture_close(cap);
     return rc;
 }
@@ -726,7 +833,8 @@ int main(int argc, char **argv)
             rc = gc_run_file(&app, input, loop, max_frames, duration_s);
         }
     } else if (!strcmp(source, "v4l2")) {
-        rc = gc_run_v4l2(&app, device, fps, &controls, max_frames, duration_s);
+        rc = gc_run_v4l2(&app, device, fps, &controls, max_frames, duration_s,
+                         wait_device_s);
     } else {
         rc = gc_run_usbfs(&app, device, want_vid, want_pid, allow_any, loop, fps,
                           &controls, max_frames, duration_s, wait_device_s);

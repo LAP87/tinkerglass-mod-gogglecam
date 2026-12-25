@@ -3,7 +3,8 @@
 Logitech C920 webcam live view for the DJI Goggles N3, as a tinkerglass mod:
 
 - **Live preview (PiP)** is a toggle entry (and the GoggleCam Home card): it starts
-  `capture` (UVC MJPEG over usbfs, decoded with the stock libjpeg) and `live`, which
+  `capture` (UVC MJPEG through Linux `uvcvideo`/V4L2 on the N3, usbfs fallback, decoded
+  with the stock libjpeg) and `live`, which
   publishes the camera through `core.display`'s overlay card as a picture-in-picture.
 - **GoggleCam controls** opens a full-screen live view with **Screenshot** and
   **Record / Stop recording** buttons (LEFT/RIGHT selects, OK presses, BACK closes).
@@ -11,6 +12,13 @@ Logitech C920 webcam live view for the DJI Goggles N3, as a tinkerglass mod:
   **Stop recording** actions.
 - Files are written to `/data/tinkerglass/data/gogglecam/`:
   `shot-YYYYmmdd-HHMMSS.jpg` and `rec-YYYYmmdd-HHMMSS.avi` (MJPEG AVI).
+- **Stock quick-bar Record** (and the hardware record key) is enabled without an
+  aircraft: DJI's own screen recorder writes 1920×1080 H.264 `DJI_NNNN.MOV` files to
+  `/mnt/media_rw/sdcard0/DCIM/100MEDIA/` on the SD card, capturing the Tinkerglass UI
+  and PiP. The preload switches the recorder to 59.94 fps while recording and restores
+  DJI's 50 fps when it is idle, so recordings run in real time. An SD card must be
+  mounted (while tethered to a PC the goggles export it as USB mass storage; detach
+  the PC mass-storage export to record while connected, or record untethered).
 - **Camera settings** are in the mod's settings (goggles: Settings → Mods →
   GoggleCam; PC: `tg config gogglecam key=value`). Changes apply within ~0.5 s:
   `live` restarts only its `capture` child with the new flags (the PiP stays).
@@ -29,9 +37,9 @@ The capture daemon is GoggleCam's MIT-licensed code (`gogglecam/`, see
 
 ## Repository layout
 
-- `mod/` — tinkerglass integration (AGPL-3.0-or-later): `live`, `ui`, `ctl`
-  and shared helpers. `live` owns the capture child, the overlay card and the
-  camera-settings hot reload.
+- `mod/` — tinkerglass integration (AGPL-3.0-or-later): the `record_hook.c` preload,
+  the `live`, `ui`, `ctl` binaries and shared helpers. `live` owns the capture child,
+  the overlay card and the camera-settings hot reload.
 - `gogglecam/` — vendored GoggleCam capture daemon and libraries (MIT; see
   `gogglecam/LICENSE` and `THIRD-PARTY-NOTICES`): usbfs UVC capture, MJPEG
   decoder, AVI recorder and canvas.
