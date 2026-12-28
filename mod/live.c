@@ -62,6 +62,7 @@ typedef struct {
     int exposure_ms;   /* manual exposure in ms (<= 33 for 30 fps) */
     int gain;          /* raw UVC gain 0..255 (manual mode) */
     int powerline;     /* 0 off, 1 = 50 Hz, 2 = 60 Hz */
+    int rotate;        /* degrees clockwise */
 } live_cfg_t;
 
 static int config_bool(const char *v)
@@ -79,6 +80,7 @@ static void config_load(const char *path, live_cfg_t *c)
     c->exposure_ms = 33;
     c->gain = 128;
     c->powerline = 1;
+    c->rotate = 0;
     char buf[4096];
     if (gcmod_read_text(path, buf, sizeof buf) <= 0)
         return;
@@ -123,6 +125,9 @@ static void config_load(const char *path, live_cfg_t *c)
             if (n < 0) n = 0;
             if (n > 255) n = 255;
             c->gain = n;
+        } else if (!strcmp(k, "rotate")) {
+            int n = atoi(v); /* "90 clockwise"; "Off" is 0 */
+            c->rotate = n == 90 || n == 180 || n == 270 ? n : 0;
         } else if (!strcmp(k, "powerline")) {
             if (strcasestr(v, "60")) c->powerline = 2;
             else if (strcasestr(v, "off") || strcasestr(v, "disabled")) c->powerline = 0;
@@ -134,8 +139,8 @@ static void config_load(const char *path, live_cfg_t *c)
 static void capture_settings_log(const gcmod_paths_t *p, const live_cfg_t *c)
 {
     gcmod_log(p, "live",
-              "camera settings dynamic_fps=%d ae_mode=%d exposure_ms=%d gain=%d powerline=%d",
-              c->dynamic_fps, c->ae_mode, c->exposure_ms, c->gain, c->powerline);
+              "camera settings dynamic_fps=%d ae_mode=%d exposure_ms=%d gain=%d powerline=%d rotate=%d",
+              c->dynamic_fps, c->ae_mode, c->exposure_ms, c->gain, c->powerline, c->rotate);
 }
 
 typedef struct {
@@ -292,7 +297,7 @@ static pid_t spawn_capture(const gcmod_paths_t *p, const live_cfg_t *cfg)
         if (nul > 2) close(nul);
     }
     setenv("GOGGLECAM_DIR", p->run, 1);
-    char aebuf[16], expbuf[16], gainbuf[16], plfbuf[16];
+    char aebuf[16], expbuf[16], gainbuf[16], plfbuf[16], rotbuf[16];
     char *argv[48];
     int n = 0;
     argv[n++] = bin;
@@ -312,6 +317,8 @@ static pid_t spawn_capture(const gcmod_paths_t *p, const live_cfg_t *cfg)
     }
     snprintf(plfbuf, sizeof plfbuf, "%d", cfg->powerline);
     argv[n++] = (char *)"--powerline"; argv[n++] = plfbuf;
+    snprintf(rotbuf, sizeof rotbuf, "%d", cfg->rotate);
+    argv[n++] = (char *)"--rotate"; argv[n++] = rotbuf;
     argv[n++] = (char *)"--shm"; argv[n++] = shm;
     argv[n++] = (char *)"--log"; argv[n++] = log;
     argv[n++] = (char *)"--status"; argv[n++] = status;
@@ -537,7 +544,8 @@ int main(int argc, char **argv)
                               nc.ae_mode != cfg.ae_mode ||
                               nc.exposure_ms != cfg.exposure_ms ||
                               nc.gain != cfg.gain ||
-                              nc.powerline != cfg.powerline;
+                              nc.powerline != cfg.powerline ||
+                              nc.rotate != cfg.rotate;
             cfg = nc;
             if (view_changed && ovl.held && have_frame)
                 overlay_publish(&ovl, snap, &cfg, last_rec);

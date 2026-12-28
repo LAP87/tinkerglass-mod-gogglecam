@@ -30,6 +30,9 @@ Logitech C920 webcam live view for the DJI Goggles N3, as a tinkerglass mod:
   `capture` child with the new flags (the PiP stays).
   - `pip_corner` / `pip_width` control the PiP card and apply without a capture
     restart.
+  - `rotate` (enum, default `Off`): `90 clockwise`, `180` or `270 clockwise`, for the PiP,
+    the live view, screenshots and recordings. A turned MJPEG frame is encoded again to
+    save it.
   - `ae_mode` (enum, default `Aperture priority`): normal C920 auto exposure, or
     `Manual` with `exposure_ms` (default 33 ms, keep ≤ 33 ms for 30 fps) and
     `gain` (raw UVC 0–255, default 128).

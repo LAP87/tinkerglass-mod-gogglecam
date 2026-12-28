@@ -171,6 +171,19 @@
       "live": true,
       "help": "Width of the picture-in-picture camera card in screen pixels. Applies at once."
     },
+    "rotate": {
+      "type": "enum",
+      "label": "Rotate picture",
+      "default": "Off",
+      "options": [
+        "Off",
+        "90 clockwise",
+        "180",
+        "270 clockwise"
+      ],
+      "live": true,
+      "help": "For a camera that is mounted sideways or upside down. Turns the PiP, the live view, screenshots and recordings. Restarts the camera, which ends a recording."
+    },
     "ae_mode": {
       "type": "enum",
       "label": "Exposure mode",
