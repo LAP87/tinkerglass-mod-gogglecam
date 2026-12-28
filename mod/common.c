@@ -295,9 +295,7 @@ int gcmod_status_field(const char *status, const char *key, char *out, size_t n)
             out[len] = 0;
             return 0;
         }
-        p = strchr(p, '\n');
-        if (p)
-            p++;
+        p += strcspn(p, " \t\r\n"); /* the next one, on the same line or a later one */
     }
     return -1;
 }
