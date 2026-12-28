@@ -300,6 +300,11 @@ int main(int argc, char **argv)
                 dirty = 1;
             }
         }
+        if (reader_open && gc_canvas_reader_replaced(&reader, shm)) {
+            /* the capture was restarted, with a new canvas file */
+            gc_canvas_reader_close(&reader);
+            reader_open = 0;
+        }
         if (!reader_open) {
             char err[128];
             if (gc_canvas_reader_open(&reader, shm, err, sizeof err) == 0)
@@ -308,8 +313,9 @@ int main(int argc, char **argv)
         if (reader_open) {
             int rr = gc_canvas_read(&reader, snap, 3);
             if (rr == 0) {
-                have_frame = 1;
+                /* the last frame again is not a picture: it may be old */
                 if (snap->hdr.frame_id != seen_frame) {
+                    have_frame = 1;
                     seen_frame = snap->hdr.frame_id;
                     last_frame_ms = now;
                     dirty = 1;
@@ -321,7 +327,6 @@ int main(int argc, char **argv)
         }
         if (have_frame && last_frame_ms && now - last_frame_ms > 1500) {
             have_frame = 0;
-            seen_frame = 0;
             last_frame_ms = 0;
             dirty = 1;
         }

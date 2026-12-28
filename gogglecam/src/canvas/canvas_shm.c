@@ -222,6 +222,15 @@ int gc_canvas_read(gc_canvas_reader_t *r, gc_canvas_snapshot_t *out,
     return -1;
 }
 
+int gc_canvas_reader_replaced(const gc_canvas_reader_t *r, const char *path)
+{
+    struct stat mine, now;
+    if (!r || r->fd < 0 || !path || fstat(r->fd, &mine) != 0)
+        return 0;
+    return stat(path, &now) != 0 || now.st_dev != mine.st_dev ||
+           now.st_ino != mine.st_ino;
+}
+
 void gc_canvas_reader_close(gc_canvas_reader_t *r)
 {
     if (!r)

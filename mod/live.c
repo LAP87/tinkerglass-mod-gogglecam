@@ -558,7 +558,6 @@ int main(int argc, char **argv)
                 memset(&cs, 0, sizeof cs);
                 memset(snap, 0, sizeof *snap);
                 have_frame = 0;
-                seen_frame = 0;
                 last_frame_ms = 0;
                 next_child = now + 1000;
                 if (access(off, F_OK) != 0) {
@@ -589,7 +588,6 @@ int main(int argc, char **argv)
                     reader_open = 0;
                 }
                 have_frame = 0;
-                seen_frame = 0;
                 last_frame_ms = 0;
             }
         } else if (now >= next_child && !g_stop) {
@@ -620,6 +618,11 @@ int main(int argc, char **argv)
         last_rec = recording;
 
         /* read the latest canvas frame */
+        if (reader_open && gc_canvas_reader_replaced(&reader, shm)) {
+            /* the capture was restarted, with a new canvas file */
+            gc_canvas_reader_close(&reader);
+            reader_open = 0;
+        }
         if (!reader_open) {
             char err[128];
             if (gc_canvas_reader_open(&reader, shm, err, sizeof err) == 0)
@@ -629,8 +632,9 @@ int main(int argc, char **argv)
         if (reader_open) {
             int rr = gc_canvas_read(&reader, snap, 3);
             if (rr == 0) {
-                have_frame = 1;
+                /* the last frame again is not a picture: it may be old */
                 if (snap->hdr.frame_id != seen_frame) {
+                    have_frame = 1;
                     seen_frame = snap->hdr.frame_id;
                     got_new = 1;
                     last_frame_ms = now;
@@ -645,7 +649,6 @@ int main(int argc, char **argv)
                       now - last_frame_ms);
             overlay_release(&ovl);
             have_frame = 0;
-            seen_frame = 0;
             last_frame_ms = 0;
         }
         if (!ovl.held && have_frame) {

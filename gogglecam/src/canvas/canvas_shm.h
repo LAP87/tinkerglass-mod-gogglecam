@@ -94,6 +94,9 @@ int gc_canvas_reader_open(gc_canvas_reader_t *r, const char *path,
 /* Returns 0 and fills out on a stable frame, -1 if no stable snapshot. */
 int gc_canvas_read(gc_canvas_reader_t *r, gc_canvas_snapshot_t *out,
                    int max_tries);
+/* 1 if path no longer names the file this reader has open: the writer was
+ * restarted, and the old file will not change any more.  Reopen it then. */
+int gc_canvas_reader_replaced(const gc_canvas_reader_t *r, const char *path);
 void gc_canvas_reader_close(gc_canvas_reader_t *r);
 
 #ifdef __cplusplus
