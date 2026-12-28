@@ -40,6 +40,7 @@
         "src": [
           "gogglecam/device/gogglecam_capture.c",
           "gogglecam/src/canvas/canvas_shm.c",
+          "gogglecam/src/capture/jpeg_encode.c",
           "gogglecam/src/capture/recorder.c",
           "gogglecam/src/compositor/pip_compose.c",
           "gogglecam/src/uvc/uvc_proto.c",

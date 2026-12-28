@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "canvas/canvas_shm.h"
+#include "capture/jpeg_encode.h"
 #include "capture/recorder.h"
 #include "decode/mjpeg_decode.h"
 #include "mod/mod_core.h"
@@ -59,6 +60,10 @@ typedef struct {
     uint32_t fps_x100;
     double last_fps;
     gc_v4l2_capture_t *v4l2;
+    gc_jpeg_encoder_t *enc;  /* for uncompressed cameras, when first saving */
+    uint32_t *save_argb;     /* a frame at the camera's own size */
+    size_t save_px;
+    long last_save_err_ms;
 } gc_app_t;
 
 static volatile sig_atomic_t g_stop;
@@ -204,7 +209,7 @@ static void gc_save_screenshot(gc_app_t *a, const uint8_t *jpg, size_t len)
     gc_write_status(a);
 }
 
-static void gc_record_tick(gc_app_t *a, const uint8_t *jpg, size_t len)
+static void gc_record_tick(gc_app_t *a, const uint8_t *jpg, size_t len, int w, int h)
 {
     if (!a->control_dir[0] || !a->out_dir[0])
         return;
@@ -220,7 +225,7 @@ static void gc_record_tick(gc_app_t *a, const uint8_t *jpg, size_t len)
         }
         close(fd);
         char err[160];
-        a->avi = gc_avi_open(path, a->width, a->height, err, sizeof err);
+        a->avi = gc_avi_open(path, w, h, err, sizeof err);
         if (!a->avi) {
             gc_log(a->log_path, "record start failed: %s", err);
             unlink(path);
@@ -250,7 +255,8 @@ static void gc_record_tick(gc_app_t *a, const uint8_t *jpg, size_t len)
     }
 }
 
-static void gc_control_tick(gc_app_t *a, const uint8_t *jpg, size_t len)
+/* w x h: the size of the JPEG, for the AVI header */
+static void gc_control_tick(gc_app_t *a, const uint8_t *jpg, size_t len, int w, int h)
 {
     if (!a->control_dir[0])
         return;
@@ -260,7 +266,7 @@ static void gc_control_tick(gc_app_t *a, const uint8_t *jpg, size_t len)
         gc_save_screenshot(a, jpg, len);
         unlink(req);
     }
-    gc_record_tick(a, jpg, len);
+    gc_record_tick(a, jpg, len, w, h);
 }
 
 static void gc_on_jpeg(const uint8_t *jpg, size_t len, void *user)
@@ -309,7 +315,7 @@ static void gc_on_jpeg(const uint8_t *jpg, size_t len, void *user)
     } else {
         a->drops++;
     }
-    gc_control_tick(a, jpg, len);
+    gc_control_tick(a, jpg, len, a->width, a->height);
     long now_ms = gc_now_ms();
     if (now_ms - a->last_log_ms >= 2000) {
         a->last_log_ms = now_ms;
@@ -318,6 +324,59 @@ static void gc_on_jpeg(const uint8_t *jpg, size_t len, void *user)
                (unsigned long long)a->frames, (unsigned long long)a->drops,
                (unsigned long long)a->bytes, a->last_fps, a->width, a->height);
         gc_write_status(a);
+    }
+}
+
+static int gc_control_wanted(const gc_app_t *a)
+{
+    if (!a->control_dir[0] || !a->out_dir[0])
+        return 0;
+    if (a->avi)
+        return 1;
+    char p[512];
+    snprintf(p, sizeof p, "%s/shot.req", a->control_dir);
+    if (access(p, F_OK) == 0)
+        return 1;
+    snprintf(p, sizeof p, "%s/record", a->control_dir);
+    return access(p, F_OK) == 0;
+}
+
+/* Screenshots and recordings are JPEG: an uncompressed frame is encoded for
+ * them, at the camera's own size rather than the canvas's, and only while one
+ * is wanted. */
+static void gc_save_yuyv(gc_app_t *a, const uint8_t *data, size_t len,
+                         size_t pitch, int w, int h)
+{
+    if (!gc_control_wanted(a))
+        return;
+    char err[160] = "";
+    const uint8_t *jpg = NULL;
+    size_t jpg_len = 0;
+    size_t px = (size_t)w * (size_t)h;
+    if (a->save_px < px) {
+        uint32_t *n = (uint32_t *)realloc(a->save_argb, px * sizeof *n);
+        if (n) {
+            a->save_argb = n;
+            a->save_px = px;
+        }
+    }
+    if (!a->enc)
+        a->enc = gc_jpeg_encoder_new(err, sizeof err);
+    if (a->enc && a->save_px >= px &&
+        gc_yuyv(data, len, pitch, w, h, a->save_argb, w, h, w) == 0 &&
+        gc_jpeg_encoder_encode(a->enc, a->save_argb, w, h, w, 90,
+                               &jpg, &jpg_len) == 0) {
+        gc_control_tick(a, jpg, jpg_len, w, h);
+        return;
+    }
+    char req[512];
+    snprintf(req, sizeof req, "%s/shot.req", a->control_dir);
+    unlink(req);
+    long now_ms = gc_now_ms();
+    if (!a->last_save_err_ms || now_ms - a->last_save_err_ms >= 1000) {
+        a->last_save_err_ms = now_ms;
+        gc_log(a->log_path, "cannot save a %dx%d YUYV frame: %s", w, h,
+               err[0] ? err : gc_jpeg_encoder_last_error(a->enc));
     }
 }
 
@@ -361,6 +420,7 @@ static void gc_on_v4l2_frame(const uint8_t *data, size_t len, void *user)
     } else {
         a->drops++;
     }
+    gc_save_yuyv(a, data, len, pitch, w, h);
     long now_ms = gc_now_ms();
     if (now_ms - a->last_log_ms >= 2000) {
         a->last_log_ms = now_ms;
@@ -855,5 +915,7 @@ int main(int argc, char **argv)
     if (app.writer_open)
         gc_canvas_writer_close(&app.writer);
     free(app.argb);
+    gc_jpeg_encoder_free(app.enc);
+    free(app.save_argb);
     return rc == 0 ? 0 : 1;
 }

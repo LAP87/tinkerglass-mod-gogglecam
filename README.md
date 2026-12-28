@@ -13,6 +13,8 @@ Logitech C920 webcam live view for the DJI Goggles N3, as a tinkerglass mod:
   (the buttons live in GoggleCam controls).
 - Files are written to `/data/tinkerglass/data/gogglecam/`:
   `shot-YYYYmmdd-HHMMSS.jpg` and `rec-YYYYmmdd-HHMMSS.avi` (MJPEG AVI).
+  A camera without MJPEG (YUYV only) has its frames encoded with the stock libjpeg for
+  these, at the camera's own size.
 - **Stock quick-bar Record** (and the hardware record key) is enabled without an
   aircraft: DJI's own screen recorder writes 1920×1080 H.264 `DJI_NNNN.MOV` files to
   `/mnt/media_rw/sdcard0/DCIM/100MEDIA/` on the SD card, capturing the Tinkerglass UI
