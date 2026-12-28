@@ -13,6 +13,8 @@ Logitech C920 webcam live view for the DJI Goggles N3, as a tinkerglass mod:
   (the buttons live in GoggleCam controls).
 - Files are written to `/data/tinkerglass/data/gogglecam/`:
   `shot-YYYYmmdd-HHMMSS.jpg` and `rec-YYYYmmdd-HHMMSS.avi` (MJPEG AVI).
+  A camera without MJPEG (YUYV only) has its frames encoded with the stock libjpeg for
+  these, at the camera's own size.
 - **Stock quick-bar Record** (and the hardware record key) is enabled without an
   aircraft: DJI's own screen recorder writes 1920×1080 H.264 `DJI_NNNN.MOV` files to
   `/mnt/media_rw/sdcard0/DCIM/100MEDIA/` on the SD card, capturing the Tinkerglass UI
@@ -28,6 +30,9 @@ Logitech C920 webcam live view for the DJI Goggles N3, as a tinkerglass mod:
   `capture` child with the new flags (the PiP stays).
   - `pip_corner` / `pip_width` control the PiP card and apply without a capture
     restart.
+  - `rotate` (enum, default `Off`): `90 clockwise`, `180` or `270 clockwise`, for the PiP,
+    the live view, screenshots and recordings. A turned MJPEG frame is encoded again to
+    save it.
   - `ae_mode` (enum, default `Aperture priority`): normal C920 auto exposure, or
     `Manual` with `exposure_ms` (default 33 ms, keep ≤ 33 ms for 30 fps) and
     `gain` (raw UVC 0–255, default 128).

@@ -111,11 +111,6 @@ static void draw_screen(tg_ui *ui, const gc_canvas_snapshot_t *snap, int have_fr
     }
     tg_ui_text(ui, TG_FONT_BODY, 64, 120, status, have_frame ? (recording ? COL_RED : COL_ACCENT) : COL_MUTED);
 
-    if (note && *note) {
-        int nw = tg_ui_text_width(ui, TG_FONT_SMALL, note);
-        tg_ui_text(ui, TG_FONT_SMALL, TG_UI_W - 64 - nw, 130, note, COL_ACCENT);
-    }
-
     /* preview area */
     const int ax = 64, ay = 196, aw = 1200, ah = 812;
     tg_ui_rect(ui, ax, ay, aw, ah, 26, COL_DARK);
@@ -150,6 +145,15 @@ static void draw_screen(tg_ui *ui, const gc_canvas_snapshot_t *snap, int have_fr
         const char *sub = "Connect the camera to the goggles' USB-C hub";
         int sw = tg_ui_text_width(ui, TG_FONT_SMALL, sub);
         tg_ui_text(ui, TG_FONT_SMALL, ax + (aw - sw) / 2, ay + ah / 2 + 36, sub, 0xFF687784u);
+    }
+
+    if (note && *note) {
+        /* over the picture, where the eyes are */
+        int nw = tg_ui_text_width(ui, TG_FONT_STRONG, note);
+        int bw = nw + 72, bx = ax + (aw - bw) / 2, by = ay + ah - 124;
+        tg_ui_rect(ui, bx, by, bw, 84, 24, 0xF0101820u);
+        tg_ui_outline(ui, bx, by, bw, 84, 24, 3, COL_ACCENT);
+        tg_ui_text(ui, TG_FONT_STRONG, bx + 36, by + (84 - tg_ui_line_height(ui, TG_FONT_STRONG)) / 2, note, COL_TEXT);
     }
 
     /* controls panel */
@@ -287,7 +291,7 @@ int main(int argc, char **argv)
             else
                 memset(&cs, 0, sizeof cs);
             if (memcmp(&cs, &prev_cs, sizeof cs) != 0) {
-                if (cs.shots != prev_cs.shots && cs.shots > prev_cs.shots) {
+                if (prev_cs.frames && cs.shots > prev_cs.shots) { /* not those from before this view */
                     char nbuf[180];
                     if (cs.last_shot[0])
                         snprintf(nbuf, sizeof nbuf, "Screenshot saved: %s", base_name(cs.last_shot));
@@ -300,6 +304,11 @@ int main(int argc, char **argv)
                 dirty = 1;
             }
         }
+        if (reader_open && gc_canvas_reader_replaced(&reader, shm)) {
+            /* the capture was restarted, with a new canvas file */
+            gc_canvas_reader_close(&reader);
+            reader_open = 0;
+        }
         if (!reader_open) {
             char err[128];
             if (gc_canvas_reader_open(&reader, shm, err, sizeof err) == 0)
@@ -308,8 +317,9 @@ int main(int argc, char **argv)
         if (reader_open) {
             int rr = gc_canvas_read(&reader, snap, 3);
             if (rr == 0) {
-                have_frame = 1;
+                /* the last frame again is not a picture: it may be old */
                 if (snap->hdr.frame_id != seen_frame) {
+                    have_frame = 1;
                     seen_frame = snap->hdr.frame_id;
                     last_frame_ms = now;
                     dirty = 1;
@@ -321,7 +331,6 @@ int main(int argc, char **argv)
         }
         if (have_frame && last_frame_ms && now - last_frame_ms > 1500) {
             have_frame = 0;
-            seen_frame = 0;
             last_frame_ms = 0;
             dirty = 1;
         }
